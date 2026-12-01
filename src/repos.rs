@@ -304,6 +304,24 @@ pub fn fingerprint(repos: &[FolderRepo]) -> Vec<String> {
     names
 }
 
+/// The owners of a folder's repositories on the folder's own platform, each
+/// spelling once: git matches a remote URL case-sensitively, so the spelling
+/// the remotes use is the one a rule has to carry.
+pub fn remote_owners(repos: &[FolderRepo]) -> Vec<String> {
+    let mut owners: Vec<String> = repos
+        .iter()
+        .filter(|r| !r.foreign_host)
+        .filter_map(|r| {
+            r.full_name
+                .split_once('/')
+                .map(|(owner, _)| owner.to_string())
+        })
+        .collect();
+    owners.sort();
+    owners.dedup();
+    owners
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -453,6 +471,7 @@ mod tests {
             profile_id: "p1".to_string(),
             platform: Platform::Github,
             fingerprint: vec![],
+            remote_owners: None,
         }
     }
 

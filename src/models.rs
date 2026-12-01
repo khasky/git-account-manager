@@ -255,6 +255,12 @@ pub struct RepoRoot {
     /// name match alone cannot do when several folders share a name.
     #[serde(default)]
     pub fingerprint: Vec<String>,
+    /// The namespaces (`owner` of `owner/repo`, spelled as the remotes spell
+    /// them) of this folder's repositories on its own platform. They route a
+    /// clone of the same owner made outside the folder to this account. `None`
+    /// until the folder has been scanned since that was recorded.
+    #[serde(default)]
+    pub remote_owners: Option<Vec<String>>,
 }
 
 /// Machine-wide guard rails.

@@ -72,6 +72,22 @@ pub fn run() {
                 storage::save_state(&state)?;
             }
 
+            // A folder saved before its owners were recorded has no rule for a
+            // clone made outside it until it is scanned once.
+            let profiles = state.profiles.clone();
+            let mut scanned = false;
+            for root in state
+                .repo_roots
+                .iter_mut()
+                .filter(|r| r.remote_owners.is_none())
+            {
+                root.remote_owners = Some(repos::remote_owners(&repos::scan_one(root, &profiles)));
+                scanned = true;
+            }
+            if scanned {
+                storage::save_state(&state)?;
+            }
+
             // Everything an activation writes lives where anything can edit
             // it: `~/.ssh/config`, the global identity, the helper path (stale
             // after a reinstall elsewhere), the folder rules and the hooks. So

@@ -427,6 +427,7 @@ mod tests {
             profile_id: "p1".to_string(),
             platform: Platform::Github,
             fingerprint: fingerprint.iter().map(|s| s.to_string()).collect(),
+            remote_owners: None,
         }
     }
 

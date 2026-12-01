@@ -191,6 +191,7 @@ mod tests {
                 profile_id: "p1".to_string(),
                 platform: Platform::Github,
                 fingerprint: vec![],
+                remote_owners: None,
             }],
             ..AppState::default()
         };

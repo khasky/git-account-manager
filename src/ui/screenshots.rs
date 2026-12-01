@@ -81,6 +81,7 @@ fn roots() -> Vec<RepoRoot> {
         profile_id: WORK.into(),
         platform,
         fingerprint: Vec::new(),
+        remote_owners: None,
     })
     .into()
 }

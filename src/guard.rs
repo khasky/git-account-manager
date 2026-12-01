@@ -318,7 +318,9 @@ fn write_rules(profiles: &[Profile], roots: &[RepoRoot]) -> Result<(), String> {
 /// two spellings of one line would leave the doctor reporting a rule that is
 /// right there.
 fn rules_body(profiles: &[Profile], roots: &[RepoRoot]) -> Result<String, String> {
-    let mut body = String::new();
+    // The remote rules come first: git applies the includes in order, so a
+    // folder rule still decides for a repository inside a watched folder.
+    let mut body = owner_rules(profiles, roots)?;
     for root in by_depth_then_path(roots) {
         let Some(profile) = profiles.iter().find(|p| p.id == root.profile_id) else {
             continue;
@@ -327,6 +329,69 @@ fn rules_body(profiles: &[Profile], roots: &[RepoRoot]) -> Result<String, String
             continue;
         }
         body.push_str(&rule_line(root, profile)?);
+    }
+    Ok(body)
+}
+
+/// The remote forms a rule matches, for the platforms whose remote path starts
+/// with the owner. Azure DevOps and Hugging Face put other segments first.
+fn owner_patterns(platform: Platform, owner: &str) -> Vec<String> {
+    let host = match platform {
+        Platform::Github | Platform::Gitlab | Platform::Bitbucket | Platform::Codeberg => {
+            platform.canonical_host()
+        }
+        Platform::Azure | Platform::Huggingface => return Vec::new(),
+    };
+    vec![
+        format!("git@{}:{}/**", host, owner),
+        format!("ssh://git@{}/{}/**", host, owner),
+        format!("https://{}/{}/**", host, owner),
+    ]
+}
+
+/// A clone outside every watched folder (a scratch checkout on another disk)
+/// matches no `gitdir` rule, so it would reach the host with the default key
+/// and a private repository would answer `Repository not found`. The owners
+/// found in a folder hand the same identity file to any repository whose
+/// remote names that owner on that platform, `git clone` included (git reads
+/// the remote before it fetches). An owner two profiles' folders both hold is
+/// left to the folder rules: neither identity can be told to be the right one.
+fn owner_rules(profiles: &[Profile], roots: &[RepoRoot]) -> Result<String, String> {
+    let mut claims: Vec<(Platform, &str, PathBuf)> = Vec::new();
+    for root in roots {
+        let Some(profile) = profiles.iter().find(|p| p.id == root.profile_id) else {
+            continue;
+        };
+        if profile.account(root.platform).is_none() {
+            continue;
+        }
+        let file = identity_file(profile, root.platform)?;
+        for owner in root.remote_owners.iter().flatten() {
+            // A glob or quoting character would change what the pattern matches.
+            if owner.is_empty() || owner.contains(['*', '?', '[', '\\', '"', '\n', '\r']) {
+                continue;
+            }
+            claims.push((root.platform, owner.as_str(), file.clone()));
+        }
+    }
+    claims.sort_by(|a, b| (a.0.as_str(), a.1, &a.2).cmp(&(b.0.as_str(), b.1, &b.2)));
+    claims.dedup();
+
+    let mut body = String::new();
+    for (platform, owner, file) in &claims {
+        let contested = claims
+            .iter()
+            .any(|(p, o, f)| p == platform && o == owner && f != file);
+        if contested {
+            continue;
+        }
+        for pattern in owner_patterns(*platform, owner) {
+            body.push_str(&format!(
+                "[includeIf \"hasconfig:remote.*.url:{}\"]\n\tpath = {}\n",
+                pattern,
+                config_value(&posix(file))
+            ));
+        }
     }
     Ok(body)
 }
@@ -444,6 +509,7 @@ mod tests {
             profile_id: "p1".to_string(),
             platform: Platform::Github,
             fingerprint: vec![],
+            remote_owners: None,
         }
     }
 
@@ -671,6 +737,113 @@ mod tests {
             "a folder whose profile is gone must not keep a rule: {}",
             body
         );
+    }
+
+    /// An owner both profiles' folders hold routes nowhere, and the remote
+    /// rules come before the folder rules so a folder still has the last word.
+    #[test]
+    fn owners_get_remote_rules_ahead_of_the_folder_rules() {
+        let mut work = root_at("D:/repos/work");
+        work.remote_owners = Some(vec!["Acme".to_string(), "shared".to_string()]);
+        let mut home = root_at("D:/repos/home");
+        home.profile_id = "second".to_string();
+        home.remote_owners = Some(vec!["shared".to_string()]);
+        let mut azure = root_at("D:/repos/azure");
+        azure.platform = Platform::Azure;
+        azure.remote_owners = Some(vec!["org".to_string()]);
+        let mut second = profile_named("second");
+        second.azure = Some(account(false));
+        let profiles = vec![profile_named("p1"), second];
+        let roots = vec![work, home, azure];
+
+        let body = rules_body(&profiles, &roots).unwrap();
+        let work_file = config_value(&posix(
+            &identity_file(&profiles[0], Platform::Github).unwrap(),
+        ));
+        for pattern in [
+            "git@github.com:Acme/**",
+            "ssh://git@github.com/Acme/**",
+            "https://github.com/Acme/**",
+        ] {
+            let rule = format!(
+                "[includeIf \"hasconfig:remote.*.url:{}\"]
+	path = {}
+",
+                pattern, work_file
+            );
+            assert!(body.contains(&rule), "missing {}: {}", pattern, body);
+        }
+        assert!(
+            !body.contains("/shared/"),
+            "a contested owner must get no rule: {}",
+            body
+        );
+        assert!(
+            !body.contains("org/"),
+            "azure remotes do not start with the owner: {}",
+            body
+        );
+        let last_owner_rule = body.rfind("hasconfig:").unwrap();
+        let first_folder_rule = body.find("gitdir/i:").unwrap();
+        assert!(last_owner_rule < first_folder_rule, "{}", body);
+    }
+
+    /// A clone outside every folder is the case the owner rules exist for, so
+    /// git is asked whether it applies one to such a repository.
+    #[test]
+    fn git_applies_the_owner_rule_to_a_repository_outside_every_folder() {
+        let dir = std::env::temp_dir().join(format!("gam-owner-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let identity = dir.join("identity.gitconfig");
+        fs::write(
+            &identity,
+            identity_file_body(&account(false), Platform::Github, "ssh"),
+        )
+        .unwrap();
+        let config = dir.join("global.gitconfig");
+        let rules: String = owner_patterns(Platform::Github, "Acme")
+            .iter()
+            .map(|p| {
+                format!(
+                    "[includeIf \"hasconfig:remote.*.url:{}\"]
+	path = {}
+",
+                    p,
+                    config_value(&posix(&identity))
+                )
+            })
+            .collect();
+        fs::write(&config, rules).unwrap();
+
+        let ssh_command = |name: &str, url: &str| {
+            let repo = posix(&dir.join(name));
+            let git = |args: &[&str]| {
+                std::process::Command::new("git")
+                    .args(["-C", &repo])
+                    .args(args)
+                    .env("GIT_CONFIG_GLOBAL", &config)
+                    .output()
+                    .expect("git must be on PATH")
+            };
+            std::process::Command::new("git")
+                .args(["init", "-q", &repo])
+                .output()
+                .unwrap();
+            git(&["remote", "add", "origin", url]);
+            String::from_utf8_lossy(&git(&["config", "--get", "core.sshCommand"]).stdout)
+                .trim()
+                .to_string()
+        };
+        let expected = "ssh -i \"C:/Users/a/.ssh/id_ed25519\" -o IdentitiesOnly=yes";
+        assert_eq!(ssh_command("scp", "git@github.com:Acme/game.git"), expected);
+        assert_eq!(
+            ssh_command("url", "ssh://git@github.com/Acme/game.git"),
+            expected
+        );
+        assert_eq!(ssh_command("other", "git@github.com:Other/game.git"), "");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// The fuse is what stops an unclaimed repository from borrowing the active

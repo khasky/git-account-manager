@@ -290,6 +290,7 @@ mod tests {
             profile_id: profile_id.to_string(),
             platform: crate::models::Platform::Github,
             fingerprint: vec![],
+            remote_owners: None,
         }
     }
 

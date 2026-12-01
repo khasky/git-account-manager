@@ -617,6 +617,7 @@ pub async fn save_profile_folders(
                 let found = repos::scan_one_reporting(&root, &state.profiles, &mut report);
                 repo_count += found.len();
                 root.fingerprint = repos::fingerprint(&found);
+                root.remote_owners = Some(repos::remote_owners(&found));
                 stored.push(root);
             }
 
@@ -744,6 +745,7 @@ pub async fn relink_folder(path: String, new_path: String) -> Result<(), String>
             // folder should be recognised by the next time it moves.
             let found = repos::scan_one(root, &profiles);
             root.fingerprint = repos::fingerprint(&found);
+            root.remote_owners = Some(repos::remote_owners(&found));
             storage::save_state(&state)?;
             sync_machine(&state)
         })

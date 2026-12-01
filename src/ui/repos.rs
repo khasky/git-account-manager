@@ -92,6 +92,7 @@ impl ProfileForm {
                         .or(platforms.first().copied())
                         .unwrap_or(Platform::Github),
                     fingerprint: Vec::new(),
+                    remote_owners: None,
                 });
                 let roots = this.roots.clone();
                 this.scan_with(roots, cx);
