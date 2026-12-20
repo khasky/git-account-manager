@@ -231,7 +231,9 @@ gam_pre_push() {
 		if [ "$remote_sha" = "$zero" ]; then
 			gam_check_range "$local_sha" --not --remotes
 		else
-			gam_check_range "$remote_sha..$local_sha"
+			# After a rebase or a merge the range also holds commits from other
+			# branches; those a remote already has are not this push's.
+			gam_check_range "$remote_sha..$local_sha" --not --remotes
 		fi
 	done <<EOF
 $1
@@ -454,6 +456,55 @@ mod tests {
         assert!(run_hook(sh, &hooks, "pre-push", &repo, &refs)
             .status
             .success());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A branch brought up to date with main carries commits the remote already
+    /// has, such as a squash merge committed by the host. Only the new commits
+    /// on top of them are this push's business.
+    #[test]
+    fn pre_push_to_an_existing_branch_skips_commits_a_remote_already_has() {
+        let Some(sh) = shell() else {
+            eprintln!("no POSIX shell on PATH: hook behaviour not verified here");
+            return;
+        };
+        let (dir, repo, hooks) = sandbox("published");
+        git(&repo, &["config", "user.name", "Octo"]);
+        let commit = |email: &str, message: &str| {
+            git(&repo, &["config", "user.email", email]);
+            git(&repo, &["commit", "-q", "--allow-empty", "-m", message]);
+            git(&repo, &["rev-parse", "HEAD"])
+        };
+        let old_tip = commit("octo@example.com", "branch as pushed before");
+        let merged = commit("host@example.com", "squash merge on main");
+        git(
+            &repo,
+            &["update-ref", "refs/remotes/origin/main", merged.as_str()],
+        );
+        let on_top = commit("octo@example.com", "work on top");
+        let wrong = commit("stranger@example.com", "wrong identity");
+        git(
+            &repo,
+            &["config", "--add", "gam.allowedEmail", "octo@example.com"],
+        );
+        let push = |head: &str| {
+            let refs = format!("refs/heads/topic {} refs/heads/topic {}\n", head, old_tip);
+            run_hook(sh, &hooks, "pre-push", &repo, &refs)
+        };
+
+        let accepted = push(&on_top);
+        assert!(
+            accepted.status.success(),
+            "published commits must pass: {}",
+            String::from_utf8_lossy(&accepted.stderr)
+        );
+
+        let refused = push(&wrong);
+        let stderr = String::from_utf8_lossy(&refused.stderr).to_string();
+        assert!(!refused.status.success(), "{}", stderr);
+        assert!(stderr.contains("stranger@example.com"), "{}", stderr);
+        assert!(!stderr.contains("host@example.com"), "{}", stderr);
 
         let _ = fs::remove_dir_all(&dir);
     }
