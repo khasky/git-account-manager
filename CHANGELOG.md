@@ -2,6 +2,16 @@
 
 All notable changes are documented here. The format follows [Conventional Commits](https://www.conventionalcommits.org/) and the version scheme is [Semantic Versioning](https://semver.org/).
 
+## [1.1.1](https://github.com/khasky/git-account-manager/compare/v1.1.0...v1.1.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **appimage:** ship a launcher every user can execute ([7441396](https://github.com/khasky/git-account-manager/commit/7441396b8ef4724f7ba48fc3a6258ef8ef2c7e95))
+* **deps:** update the tls stack and async runtime ([c76aaa3](https://github.com/khasky/git-account-manager/commit/c76aaa32335b012c56475242f9943ee57b593e46))
+* **guard:** route clones outside watched folders by remote owner ([0d3cd7f](https://github.com/khasky/git-account-manager/commit/0d3cd7f4e5154df7fffc38643edc403e1d2aad01))
+* **guard:** skip commits a remote already has when pushing to an existing branch ([9af939d](https://github.com/khasky/git-account-manager/commit/9af939dabe16be9d217e6881a654eee7e3c49ee6))
+
 ## [1.1.0](https://github.com/khasky/git-account-manager/compare/v1.0.8...v1.1.0) (2026-11-10)
 
 
